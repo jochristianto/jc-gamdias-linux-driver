@@ -7,7 +7,8 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, GLib, Gtk  # noqa: E402
+gi.require_version("Gdk", "4.0")
+from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402
 
 from . import APP_ID, config as configuration, extras, sensors, service, system  # noqa: E402
 from . import weather  # noqa: E402
@@ -56,10 +57,18 @@ def _extra_text(name: str, config: configuration.Config, status: dict | None) ->
     return f"{place} · {reading.get('error') or 'Fetching…'}"
 
 
+def _window_height() -> int:
+    """Less on a short screen, as the window cannot be resized to fit it."""
+    monitors = Gdk.Display.get_default().get_monitors()
+    return min([860, *(m.get_geometry().height - 100 for m in monitors)])
+
+
 class Window(Adw.ApplicationWindow):
     def __init__(self, app: Adw.Application) -> None:
+        # Not resizable, which also stops it being maximized.
         super().__init__(application=app, title="Gamdias Display",
-                         default_width=520, default_height=860)
+                         default_width=520, default_height=_window_height(),
+                         resizable=False)
         self.config = configuration.load()
         self._stamp = configuration.stamp()
         self._syncing = False  # true while widgets are being set from the file
