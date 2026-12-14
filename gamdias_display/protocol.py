@@ -60,6 +60,19 @@ def fan_frame(rpm: float, *, flashing: bool = False) -> Frame:
                  flashing=flashing)
 
 
+def number_frame(value: float, *, min_digits: int = 1,
+                 decimal: bool = False) -> Frame:
+    """A plain number. The display has no icon-free mode that we know of, so it
+    uses fan mode, which at least does not claim to be a temperature.
+
+    min_digits keeps leading zeros, as in the clock's 00:05.
+    """
+    if decimal:
+        return Frame(digits=_digits(round(value * 10), max_blank=2),
+                     decimal=True, fan=True)
+    return Frame(digits=_digits(round(value), max_blank=4 - min_digits), fan=True)
+
+
 def _packet(command: int, payload: tuple[int, ...] = ()) -> bytes:
     data = bytearray(PACKET_SIZE)
     data[0:2] = _HEADER

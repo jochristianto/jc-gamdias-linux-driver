@@ -1,12 +1,16 @@
 """Settings window. It edits the config file; the service does the display work."""
 
+import threading
+from datetime import datetime
+
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
-from . import APP_ID, config as configuration, sensors, service, system  # noqa: E402
+from . import APP_ID, config as configuration, extras, sensors, service, system  # noqa: E402
+from . import weather  # noqa: E402
 from .preview import Preview  # noqa: E402
 
 
@@ -19,6 +23,39 @@ def _reading_text(sensor: sensors.Sensor | None, fahrenheit: bool) -> str:
     return f"Now {sensors.format_temperature(value, fahrenheit)}"
 
 
+def _extra_text(name: str, config: configuration.Config, status: dict | None) -> str:
+    """The line under each screen that does not use a hardware sensor."""
+    now = datetime.now()
+    if name == "clock":
+        hours, minutes = divmod(extras.clock(now, config.clock_24h), 100)
+        return f"Now {hours}:{minutes:02d}"
+    if name == "date":
+        return f"Today shows as {extras.date(now, config.date_month_first):04d}"
+    if name == "ram":
+        value = extras.ram(config.ram_mode)
+        if value is None:
+            return "Not available"
+        if config.ram_mode == "percent":
+            return f"Now {value:.0f}% used"
+        return f"Now {value:.1f} GB {'used' if config.ram_mode == 'used_gb' else 'free'}"
+
+    if config.weather_latitude is None or config.weather_longitude is None:
+        return "Open this row and set a location"
+    place = config.weather_place or "Chosen location"
+    reading = (status or {}).get("weather") or {}
+    celsius = reading.get("celsius")
+    if not config.screens["weather"].enabled or status is None:
+        return place
+    if celsius is not None:
+        text = f"{place} · Now {sensors.format_temperature(celsius, config.fahrenheit)}"
+        if config.fahrenheit:
+            celsius = celsius * 9 / 5 + 32
+        if round(celsius, 1) < 0:
+            text += " · skipped, the display has no minus sign"
+        return text
+    return f"{place} · {reading.get('error') or 'Fetching…'}"
+
+
 class Window(Adw.ApplicationWindow):
     def __init__(self, app: Adw.Application) -> None:
         super().__init__(application=app, title="Gamdias Display",
@@ -28,12 +65,19 @@ class Window(Adw.ApplicationWindow):
         self._syncing = False  # true while widgets are being set from the file
         self._ticks = 0
         self.sensors = sensors.scan()
+        self._searches = 0  # to ignore the reply to an outdated search
+        self._places: list[weather.Place] = []
         self.screen_rows: dict[str, Adw.ExpanderRow] = {}
         self.screen_widgets: dict[str, tuple] = {}
 
         page = Adw.PreferencesPage()
         page.add(self._preview_group())
-        page.add(self._screens_group())
+        page.add(self._screens_group(
+            "Screens", "The display rotates through the screens that are on.",
+            configuration.HARDWARE_SOURCES))
+        page.add(self._screens_group(
+            "More screens", None,
+            [n for n in configuration.SOURCES if n not in configuration.HARDWARE_SOURCES]))
         page.add(self._display_group())
         page.add(self._alert_group())
         if system.tray_available():
@@ -65,12 +109,14 @@ class Window(Adw.ApplicationWindow):
         group.add(self.status)
         return group
 
-    def _screens_group(self) -> Adw.PreferencesGroup:
-        group = Adw.PreferencesGroup(
-            title="Screens",
-            description="The display rotates through the screens that are on.")
-        for name, screen in self.config.screens.items():
-            row = Adw.ExpanderRow(title=configuration.SOURCE_TITLES[name])
+    def _screens_group(self, title, description, names) -> Adw.PreferencesGroup:
+        group = Adw.PreferencesGroup(title=title)
+        if description:
+            group.set_description(description)
+        for name in names:
+            screen = self.config.screens[name]
+            row = Adw.ExpanderRow(title=configuration.SOURCE_TITLES[name],
+                                  use_markup=False)
             switch = Gtk.Switch(active=screen.enabled, valign=Gtk.Align.CENTER)
             switch.connect("notify::active", self._on_enabled, name)
             row.add_suffix(switch)
@@ -81,12 +127,54 @@ class Window(Adw.ApplicationWindow):
             seconds.connect("notify::value", self._on_seconds, name)
             row.add_row(seconds)
 
-            sensor_row, ids = self._sensor_row(name, screen.sensor)
-            row.add_row(sensor_row)
+            sensor_row, ids = None, []
+            if name in configuration.HARDWARE_SOURCES:
+                sensor_row, ids = self._sensor_row(name, screen.sensor)
+                row.add_row(sensor_row)
+            else:
+                for option in self._options(name):
+                    row.add_row(option)
             self.screen_widgets[name] = (switch, seconds, sensor_row, ids)
             group.add(row)
             self.screen_rows[name] = row
         return group
+
+    def _options(self, name: str) -> list[Gtk.Widget]:
+        """The settings specific to one of the extra screens."""
+        if name == "clock":
+            row = self.clock_row = Adw.SwitchRow(
+                title="24-hour clock", active=self.config.clock_24h)
+            row.connect("notify::active", self._on_clock)
+            return [row]
+        if name == "date":
+            row = self.date_row = Adw.ComboRow(
+                title="Order",
+                model=Gtk.StringList.new(["Day, month", "Month, day"]))
+            row.set_selected(int(self.config.date_month_first))
+            row.connect("notify::selected", self._on_date)
+            return [row]
+        if name == "ram":
+            row = self.ram_row = Adw.ComboRow(
+                title="Show",
+                model=Gtk.StringList.new(["Percent used", "GB used", "GB free"]))
+            row.set_selected(configuration.RAM_MODES.index(self.config.ram_mode))
+            row.connect("notify::selected", self._on_ram)
+            return [row]
+
+        location = self.location_row = Adw.EntryRow(
+            title="City, or latitude, longitude", show_apply_button=True,
+            text=self.config.weather_place)
+        location.connect("apply", self._on_location)
+        matches = self.matches_row = Adw.ComboRow(title="Matches", visible=False)
+        self._matches_handler = matches.connect("notify::selected", self._on_match)
+        minutes = self.minutes_row = Adw.SpinRow.new_with_range(10, 120, 5)
+        minutes.set_title("Update every (minutes)")
+        minutes.set_value(self.config.weather_minutes)
+        minutes.connect("notify::value", self._on_minutes)
+        credit = Adw.ActionRow(
+            title="Weather data by Open-Meteo.com",
+            subtitle="Your location is sent there while this screen is on")
+        return [location, matches, minutes, credit]
 
     def _sensor_row(self, name: str, chosen: str | None) -> tuple[Adw.ComboRow, list]:
         choices = [s for s in self.sensors
@@ -183,6 +271,64 @@ class Window(Adw.ApplicationWindow):
     def _on_sensor(self, row, _param, name, ids) -> None:
         self._save(lambda c: setattr(c.screens[name], "sensor", ids[row.get_selected()]))
 
+    def _on_clock(self, row, _param) -> None:
+        self._save(lambda c: setattr(c, "clock_24h", row.get_active()))
+
+    def _on_date(self, row, _param) -> None:
+        self._save(lambda c: setattr(c, "date_month_first", row.get_selected() == 1))
+
+    def _on_ram(self, row, _param) -> None:
+        self._save(lambda c: setattr(
+            c, "ram_mode", configuration.RAM_MODES[row.get_selected()]))
+
+    def _on_minutes(self, row, _param) -> None:
+        self._save(lambda c: setattr(c, "weather_minutes", int(row.get_value())))
+
+    def _on_location(self, row) -> None:
+        query = row.get_text().strip()
+        self._searches += 1
+        number = self._searches
+        self.matches_row.set_visible(False)
+        if not query:
+            self._set_place(None)
+            return
+
+        def find() -> None:
+            try:
+                places, error = weather.search(query), None
+            except weather.WeatherError as failure:
+                places, error = [], str(failure)
+            GLib.idle_add(self._on_places, number, places, error)
+
+        threading.Thread(target=find, daemon=True).start()
+
+    def _on_places(self, number: int, places: list, error: str | None) -> bool:
+        if number != self._searches:
+            return False
+        if not places:
+            self.toasts.add_toast(Adw.Toast(title=error or "No place found"))
+            return False
+        self._places = places
+        with self.matches_row.handler_block(self._matches_handler):
+            self.matches_row.set_model(Gtk.StringList.new([p.name for p in places]))
+            self.matches_row.set_selected(0)
+        self.matches_row.set_visible(len(places) > 1)
+        self._set_place(places[0])
+        return False
+
+    def _on_match(self, row, _param) -> None:
+        if 0 <= row.get_selected() < len(self._places):
+            self._set_place(self._places[row.get_selected()])
+
+    def _set_place(self, place: weather.Place | None) -> None:
+        def change(config: configuration.Config) -> None:
+            config.weather_place = place.name if place else ""
+            config.weather_latitude = place.latitude if place else None
+            config.weather_longitude = place.longitude if place else None
+
+        self._save(change)
+        self.location_row.set_text(self.config.weather_place)
+
     def _on_unit(self, row, _param) -> None:
         self._save(lambda c: setattr(c, "fahrenheit", row.get_selected() == 1))
 
@@ -230,8 +376,13 @@ class Window(Adw.ApplicationWindow):
                     screen = self.config.screens[name]
                     switch.set_active(screen.enabled)
                     seconds.set_value(screen.seconds)
-                    sensor_row.set_selected(
-                        ids.index(screen.sensor) if screen.sensor in ids else 0)
+                    if sensor_row:
+                        sensor_row.set_selected(
+                            ids.index(screen.sensor) if screen.sensor in ids else 0)
+                self.clock_row.set_active(self.config.clock_24h)
+                self.date_row.set_selected(int(self.config.date_month_first))
+                self.ram_row.set_selected(configuration.RAM_MODES.index(self.config.ram_mode))
+                self.minutes_row.set_value(self.config.weather_minutes)
                 self.unit_row.set_selected(int(self.config.fahrenheit))
                 self.interval_row.set_value(self.config.interval_ms / 1000)
                 self.alert_row.set_active(self.config.alert_enabled)
@@ -263,9 +414,13 @@ class Window(Adw.ApplicationWindow):
                 + (f"showing {showing}" if showing else "no screen is on"))
 
         for name, row in self.screen_rows.items():
-            sensor = sensors.resolve(name, self.sensors,
-                                     self.config.screens[name].sensor)
-            row.set_subtitle(_reading_text(sensor, self.config.fahrenheit))
+            if name in configuration.HARDWARE_SOURCES:
+                sensor = sensors.resolve(name, self.sensors,
+                                         self.config.screens[name].sensor)
+                text = _reading_text(sensor, self.config.fahrenheit)
+            else:
+                text = _extra_text(name, self.config, status)
+            row.set_subtitle(text)
         return True
 
 

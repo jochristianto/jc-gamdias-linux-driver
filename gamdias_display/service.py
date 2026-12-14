@@ -6,10 +6,11 @@ import signal
 import threading
 import time
 from dataclasses import asdict
+from datetime import datetime
 from pathlib import Path
 
 from . import config as configuration
-from . import protocol, sensors
+from . import extras, protocol, sensors, weather
 from .device import DeviceError, Display
 
 RESCAN_SECONDS = 10
@@ -40,6 +41,29 @@ class Rotation:
         return self.current
 
 
+def _showable(name: str, value: float, config: configuration.Config) -> bool:
+    """The display has no minus sign, so a freezing day cannot be shown."""
+    if name != "weather":
+        return True
+    shown = value * 9 / 5 + 32 if config.fahrenheit else value
+    return round(shown, 1) >= 0
+
+
+def _frame(source: str, value: float, config: configuration.Config,
+           flashing: bool) -> protocol.Frame:
+    if source == "fan_speed":
+        return protocol.fan_frame(value)
+    if source == "clock":
+        return protocol.number_frame(value, min_digits=4 if config.clock_24h else 3)
+    if source == "date":
+        return protocol.number_frame(value, min_digits=4)
+    if source == "ram":
+        return protocol.number_frame(value, decimal=config.ram_mode != "percent")
+    return protocol.temperature_frame(
+        value, fahrenheit=config.fahrenheit,
+        cpu_icon=source == "cpu_temp", flashing=flashing)
+
+
 def compose(config: configuration.Config, readings: dict[str, float],
             rotation: Rotation, now: float) -> tuple[str, protocol.Frame] | None:
     """Decide what to show. readings holds only the sensors that worked."""
@@ -51,16 +75,12 @@ def compose(config: configuration.Config, readings: dict[str, float],
     else:
         source = rotation.pick(
             {name: screen.seconds for name, screen in config.screens.items()
-             if screen.enabled and name in readings},
+             if screen.enabled and name in readings
+             and _showable(name, readings[name], config)},
             now)
     if source is None:
         return None
-    value = readings[source]
-    if source == "fan_speed":
-        return source, protocol.fan_frame(value)
-    return source, protocol.temperature_frame(
-        value, fahrenheit=config.fahrenheit,
-        cpu_icon=source == "cpu_temp", flashing=alerting)
+    return source, _frame(source, readings[source], config, alerting)
 
 
 class Service:
@@ -73,6 +93,8 @@ class Service:
         self._chosen: dict[str, sensors.Sensor] = {}
         self._scanned = float("-inf")
         self._last_message = None
+        self.weather = weather.Weather()
+        self._outdoor: float | None = None
 
     def _reload_config(self) -> None:
         stamp = configuration.stamp()
@@ -83,15 +105,16 @@ class Service:
 
     def _read_sensors(self, now: float) -> dict[str, float]:
         alert_needs_cpu = self.config.alert_enabled
-        wanted = [name for name, screen in self.config.screens.items()
-                  if screen.enabled or (name == "cpu_temp" and alert_needs_cpu)]
+        wanted = [name for name in configuration.HARDWARE_SOURCES
+                  if self.config.screens[name].enabled
+                  or (name == "cpu_temp" and alert_needs_cpu)]
         missing = any(name not in self._chosen for name in wanted)
         age = now - self._scanned
         if age == float("inf") or (missing and age >= RESCAN_SECONDS):
             self._scanned = now
             self._sensors = sensors.scan()
             self._chosen = {}
-            for name in configuration.SOURCES:
+            for name in configuration.HARDWARE_SOURCES:
                 sensor = sensors.resolve(name, self._sensors,
                                          self.config.screens[name].sensor)
                 if sensor:
@@ -106,10 +129,29 @@ class Service:
                 del self._chosen[name]  # it vanished; look for it again later
         return readings
 
+    def _read_extras(self) -> dict[str, float]:
+        config, today = self.config, datetime.now()
+        readings = {}
+        self._outdoor = None
+        if (config.screens["weather"].enabled and config.weather_latitude is not None
+                and config.weather_longitude is not None):
+            self._outdoor = self.weather.celsius(
+                config.weather_latitude, config.weather_longitude,
+                config.weather_minutes)
+            readings["weather"] = self._outdoor
+        if config.screens["clock"].enabled:
+            readings["clock"] = extras.clock(today, config.clock_24h)
+        if config.screens["date"].enabled:
+            readings["date"] = extras.date(today, config.date_month_first)
+        if config.screens["ram"].enabled:
+            readings["ram"] = extras.ram(config.ram_mode)
+        return {name: value for name, value in readings.items() if value is not None}
+
     def tick(self, now: float) -> dict:
         """Run one update and return the status to publish."""
         self._reload_config()
-        shown = compose(self.config, self._read_sensors(now), self.rotation, now)
+        readings = self._read_sensors(now) | self._read_extras()
+        shown = compose(self.config, readings, self.rotation, now)
         error = None
         try:
             if not self.display.is_open:
@@ -126,6 +168,7 @@ class Service:
             "error": error,
             "source": shown[0] if shown else None,
             "frame": asdict(shown[1]) if shown else None,
+            "weather": {"celsius": self._outdoor, "error": self.weather.error},
         }
 
     def run(self) -> int:

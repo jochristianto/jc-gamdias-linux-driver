@@ -12,6 +12,7 @@ It is not affiliated with or endorsed by GAMDIAS.
 ## Features
 
 - CPU temperature, fan speed and GPU temperature, rotating on a timer you set
+- Outdoor temperature, clock, date and RAM use, each with its own options
 - Celsius or Fahrenheit
 - Flashing alert when the CPU passes a temperature you choose
 - Top bar icon showing the CPU temperature, with a menu for the common settings
@@ -62,6 +63,13 @@ The service reads temperatures and fan speeds from `/sys/class/hwmon`, builds a
 64-byte packet and writes it to the display's `/dev/hidraw` node. A udev rule
 lets the logged-in user write to that node, so nothing runs as root.
 
+## Privacy
+
+The app makes no network requests unless you set a location for the outdoor
+temperature. It then sends the city name you search for, and coordinates rounded
+to about a kilometre, to [Open-Meteo](https://open-meteo.com/). Weather requests
+stop when that screen is off.
+
 ## Project layout
 
 | Path | Contents |
@@ -69,6 +77,8 @@ lets the logged-in user write to that node, so nothing runs as root.
 | `gamdias_display/protocol.py` | Packet format |
 | `gamdias_display/device.py` | Finding and writing to the display |
 | `gamdias_display/sensors.py` | Sensor scanning and auto-detection |
+| `gamdias_display/extras.py` | RAM, clock and date readings |
+| `gamdias_display/weather.py` | Outdoor temperature |
 | `gamdias_display/config.py` | Settings file |
 | `gamdias_display/service.py` | Background loop and screen rotation |
 | `gamdias_display/gui.py`, `preview.py` | Settings window |
@@ -91,6 +101,9 @@ python3 -m gamdias_display sensors
 Writing to the display still needs the udev rule, which `install.sh` adds.
 
 ## Credits and license
+
+Weather data by [Open-Meteo.com](https://open-meteo.com/) (CC BY 4.0), free for
+non-commercial use.
 
 The USB protocol was reverse-engineered from Zeus Cast by
 [RiaanAspeling/gamdias-boreas-P2-62D-linux](https://github.com/RiaanAspeling/gamdias-boreas-P2-62D-linux).

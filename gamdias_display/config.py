@@ -6,11 +6,17 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-SOURCES = ("cpu_temp", "fan_speed", "gpu_temp")
+HARDWARE_SOURCES = ("cpu_temp", "fan_speed", "gpu_temp")  # read from sensors
+SOURCES = (*HARDWARE_SOURCES, "weather", "clock", "date", "ram")
+RAM_MODES = ("percent", "used_gb", "free_gb")
 SOURCE_TITLES = {
     "cpu_temp": "CPU temperature",
     "fan_speed": "Fan speed",
     "gpu_temp": "GPU temperature",
+    "weather": "Outdoor temperature",
+    "clock": "Clock",
+    "date": "Date",
+    "ram": "RAM",
 }
 
 
@@ -26,6 +32,10 @@ def _default_screens() -> dict[str, Screen]:
         "cpu_temp": Screen(seconds=10),
         "fan_speed": Screen(seconds=5),
         "gpu_temp": Screen(enabled=False),
+        "weather": Screen(enabled=False),
+        "clock": Screen(enabled=False),
+        "date": Screen(enabled=False),
+        "ram": Screen(enabled=False),
     }
 
 
@@ -37,6 +47,13 @@ class Config:
     alert_celsius: int = 85
     tray_icon: bool = True
     tray_label: bool = True  # CPU temperature next to the top bar icon
+    clock_24h: bool = True
+    date_month_first: bool = False
+    ram_mode: str = "percent"  # one of RAM_MODES
+    weather_place: str = ""
+    weather_latitude: float | None = None
+    weather_longitude: float | None = None
+    weather_minutes: int = 15
     screens: dict[str, Screen] = field(default_factory=_default_screens)
 
 
@@ -55,6 +72,12 @@ def _flag(value, default: bool) -> bool:
     return value if isinstance(value, bool) else default
 
 
+def _coordinate(value, limit: int) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if -limit <= value <= limit else None
+
+
 def from_dict(data) -> Config:
     """Build a Config, falling back to defaults for anything missing or invalid."""
     config = Config()
@@ -66,6 +89,15 @@ def from_dict(data) -> Config:
     config.alert_celsius = _number(data.get("alert_celsius"), config.alert_celsius, 30, 110)
     config.tray_icon = _flag(data.get("tray_icon"), config.tray_icon)
     config.tray_label = _flag(data.get("tray_label"), config.tray_label)
+    config.clock_24h = _flag(data.get("clock_24h"), config.clock_24h)
+    config.date_month_first = _flag(data.get("date_month_first"), config.date_month_first)
+    if data.get("ram_mode") in RAM_MODES:
+        config.ram_mode = data["ram_mode"]
+    place = data.get("weather_place")
+    config.weather_place = place if isinstance(place, str) else ""
+    config.weather_latitude = _coordinate(data.get("weather_latitude"), 90)
+    config.weather_longitude = _coordinate(data.get("weather_longitude"), 180)
+    config.weather_minutes = _number(data.get("weather_minutes"), config.weather_minutes, 10, 120)
     screens = data.get("screens")
     if isinstance(screens, dict):
         for source, screen in config.screens.items():

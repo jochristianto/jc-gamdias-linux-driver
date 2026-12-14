@@ -41,7 +41,8 @@ A thermometer icon near the clock, with the CPU temperature beside it. It starts
 when you log in. Click it for:
 
 - the current CPU temperature and fan speed
-- which screens the display rotates through
+- which screens the display rotates through (their options are in the settings
+  window)
 - Celsius or Fahrenheit (this also changes the top bar reading)
 - **Flash when the CPU is hot**
 - **Show temperature here:** the number beside the icon
@@ -76,18 +77,50 @@ A GPU temperature shows with the unit only, without `CPU` or `FAN`.
 ### Screens
 
 The display rotates through the screens that are switched on, in the order
-listed: CPU temperature, fan speed, GPU temperature. Each row shows the current
-reading. A screen with no sensor is skipped.
+listed: CPU temperature, fan speed, GPU temperature, then the ones under **More
+screens**. Each row shows the current reading. A screen with nothing to show is
+skipped.
 
 Use the switch to turn a screen on or off, and click the row to open:
 
 - **Seconds on screen:** how long it stays before the next one.
-- **Sensor:** leave on *Automatic*, or pick a specific one. If a sensor you
+- **Sensor** (CPU, fan and GPU only): leave on *Automatic*, or pick a specific one. If a sensor you
   picked disappears, the automatic choice is used.
 
 Automatic picks the CPU package temperature, the first spinning motherboard fan
 (normally the CPU fan) and the first GPU temperature it finds. If the fan speed
 looks wrong, for example it is a case fan, pick another one under **Sensor**.
+
+### More screens
+
+These are off until you switch them on. Open a row for its options.
+
+| Screen | Shows | Options |
+|--------|-------|---------|
+| Outdoor temperature | `31.0` with `°C` or `°F` | Location, update interval (10 to 120 minutes) |
+| Clock | 14:32 as `1432` | 24-hour or 12-hour |
+| Date | 14 December as `1412` | Day then month, or month then day |
+| RAM | `63` or `12.5` | Percent used, GB used or GB free |
+
+The display has no colon, slash, percent or GB symbol. It has no icon-free mode
+that we know of either, so clock, date and RAM use fan mode: expect the fan icon
+to be lit.
+
+#### Set up the outdoor temperature
+
+1. Open the **Outdoor temperature** row.
+2. Type a city, such as `Paris` or `Paris, France`, and press Enter. You can
+   also type coordinates, such as `48.85, 2.35`.
+3. If several places match, pick yours under **Matches**.
+4. Switch the screen on.
+
+The service fetches the temperature from [Open-Meteo](https://open-meteo.com/),
+which needs no account. Your location is sent there while the screen is on. To
+remove it, clear the location field and press Enter.
+
+The display has no minus sign, so the screen is skipped while the temperature is
+below zero in your chosen unit. If the connection drops, the last value stays for
+up to two hours.
 
 ### Display
 
@@ -193,10 +226,21 @@ your edit.
   "alert_celsius": 85,
   "tray_icon": true,
   "tray_label": true,
+  "clock_24h": true,
+  "date_month_first": false,
+  "ram_mode": "percent",
+  "weather_place": "",
+  "weather_latitude": null,
+  "weather_longitude": null,
+  "weather_minutes": 15,
   "screens": {
     "cpu_temp":  { "enabled": true,  "seconds": 10, "sensor": null },
     "fan_speed": { "enabled": true,  "seconds": 5,  "sensor": null },
-    "gpu_temp":  { "enabled": false, "seconds": 5,  "sensor": null }
+    "gpu_temp":  { "enabled": false, "seconds": 5,  "sensor": null },
+    "weather":   { "enabled": false, "seconds": 5 },
+    "clock":     { "enabled": false, "seconds": 5 },
+    "date":      { "enabled": false, "seconds": 5 },
+    "ram":       { "enabled": false, "seconds": 5 }
   }
 }
 ```
@@ -205,6 +249,8 @@ your edit.
 |-----|--------|
 | `interval_ms` | 250 to 5000 |
 | `alert_celsius` | 30 to 110 |
+| `ram_mode` | `percent`, `used_gb` or `free_gb` |
+| `weather_minutes` | 10 to 120 |
 | `seconds` | 1 to 3600 |
 | `sensor` | `null` for automatic, or an ID from `gamdias-display sensors` |
 
@@ -239,6 +285,7 @@ journalctl --user -u gamdias-display -n 30
 | What you see | What to do |
 |--------------|------------|
 | No icon in the top bar | Check **Show icon in the top bar**, then run `gamdias-display tray` and read any error. Check the AppIndicator extension with `gnome-extensions list --enabled`. |
+| Outdoor temperature never appears | Read the line under its row. It needs a location and an internet connection, and is skipped below zero. |
 | *Display not found* | Run `lsusb \| grep 1b80`. If nothing appears, check the display's USB cable. If the ID is different from the two listed above, the device is not supported. |
 | *No permission to open /dev/hidraw…* | Run `./install.sh`, then `sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=hidraw`. If it persists, reboot. |
 | *Nothing is being sent to the display* | Switch on **Drive the display**. |

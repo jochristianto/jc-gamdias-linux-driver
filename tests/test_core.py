@@ -1,9 +1,10 @@
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
-from gamdias_display import config, device, protocol, sensors, service
+from gamdias_display import config, device, extras, protocol, sensors, service, weather
 
 B = protocol.BLANK
 
@@ -121,6 +122,75 @@ class FormatTest(unittest.TestCase):
         self.assertEqual(sensors.format_temperature(42.5, True, decimals=0), "108 °F")
 
 
+class ExtrasTest(unittest.TestCase):
+    def test_clock_and_date(self):
+        now = datetime(2026, 3, 5, 0, 7)
+        self.assertEqual(extras.clock(now, True), 7)
+        self.assertEqual(extras.clock(now, False), 1207)
+        self.assertEqual(extras.clock(now.replace(hour=21), False), 907)
+        self.assertEqual(extras.date(now, month_first=False), 503)
+        self.assertEqual(extras.date(now, month_first=True), 305)
+
+    def test_leading_zeros(self):
+        self.assertEqual(protocol.number_frame(7, min_digits=4).digits, (0, 0, 0, 7))
+        self.assertEqual(protocol.number_frame(907, min_digits=3).digits, (B, 9, 0, 7))
+        self.assertEqual(protocol.number_frame(5).digits, (B, B, B, 5))
+        frame = protocol.number_frame(0.4, decimal=True)
+        self.assertEqual((frame.digits, frame.decimal, frame.fan), ((B, B, 0, 4), True, True))
+
+    def test_ram(self):
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder, "meminfo")
+            file.write_text("MemTotal:  8388608 kB\nMemAvailable:  2097152 kB\n")
+            self.assertEqual(extras.ram("percent", file), 75)
+            self.assertEqual(extras.ram("used_gb", file), 6)
+            self.assertEqual(extras.ram("free_gb", file), 2)
+            self.assertIsNone(extras.ram("percent", Path(folder, "missing")))
+
+
+class WeatherTest(unittest.TestCase):
+    def test_search(self):
+        reply = {"results": [
+            {"name": "Paris", "admin1": "Texas", "country": "United States",
+             "latitude": 33.66094, "longitude": -95.55551},
+            {"name": "Paris", "admin1": "Ile-de-France", "country": "France",
+             "latitude": 48.85341, "longitude": 2.3488}]}
+        with mock.patch.object(weather, "_get", return_value=reply):
+            self.assertEqual(len(weather.search("Paris")), 2)
+            self.assertEqual(weather.search("Paris, France"), [weather.Place(
+                "Paris, Ile-de-France, France", 48.85, 2.35)])
+
+    def test_coordinates_need_no_request(self):
+        with mock.patch.object(weather, "_get", side_effect=AssertionError):
+            self.assertEqual(weather.search("51.5074, -0.1278")[0].latitude, 51.51)
+        self.assertIsNone(weather.parse_coordinates("91, 0"))
+
+    def test_caching_retry_and_staleness(self):
+        now, replies, calls = [10_000.0], [], []
+
+        def fetch(*location):
+            calls.append(location)
+            reply = replies.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+
+        watcher = weather.Weather(fetch, start=lambda job: job(), clock=lambda: now[0])
+        replies[:] = [21.0, weather.WeatherError("offline"), 22.0]
+        self.assertEqual(watcher.celsius(1.0, 2.0, 15), 21.0)
+        watcher.celsius(1.0, 2.0, 15)
+        self.assertEqual(len(calls), 1)
+        now[0] += 15 * 60
+        self.assertEqual(watcher.celsius(1.0, 2.0, 15), 21.0)  # keeps the last value
+        self.assertEqual(watcher.error, "offline")
+        now[0] += weather.RETRY_SECONDS
+        self.assertEqual(watcher.celsius(1.0, 2.0, 15), 22.0)
+        self.assertIsNone(watcher.error)
+        now[0] += weather.STALE_SECONDS + 1
+        replies[:] = [weather.WeatherError("offline")]
+        self.assertIsNone(watcher.celsius(1.0, 2.0, 15))
+
+
 class ComposeTest(unittest.TestCase):
     def shown(self, settings, readings, rotation, now):
         result = service.compose(settings, readings, rotation, now)
@@ -136,6 +206,22 @@ class ComposeTest(unittest.TestCase):
         del readings["fan_speed"]
         self.assertEqual(self.shown(settings, readings, rotation, 100), "cpu_temp")
         self.assertIsNone(self.shown(settings, {}, rotation, 101))
+
+    def test_extra_screens(self):
+        settings = config.Config()
+        for screen in settings.screens.values():
+            screen.enabled = False
+        settings.screens["weather"].enabled = True
+        readings = {"weather": -5.0}
+        self.assertIsNone(service.compose(settings, readings, service.Rotation(), 0))
+        settings.fahrenheit = True  # -5 °C is 23 °F, which can be shown
+        _source, frame = service.compose(settings, readings, service.Rotation(), 0)
+        self.assertEqual((frame.digits, frame.cpu_icon), ((B, 2, 3, 0), False))
+
+        settings.screens["weather"].enabled = False
+        settings.screens["clock"].enabled = True
+        _source, frame = service.compose(settings, {"clock": 5}, service.Rotation(), 0)
+        self.assertEqual((frame.digits, frame.fan), ((0, 0, 0, 5), True))
 
     def test_alert_takes_over_and_flashes(self):
         settings = config.Config(alert_enabled=True, alert_celsius=80)
