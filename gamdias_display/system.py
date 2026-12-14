@@ -1,5 +1,6 @@
 """Talking to the rest of the desktop. Used by the window and the top bar icon."""
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -7,7 +8,7 @@ from pathlib import Path
 import gi
 from gi.repository import Gio, GLib
 
-from . import SERVICE_NAME
+from . import APP_ID, SERVICE_NAME
 
 
 def _systemctl(*args: str) -> subprocess.CompletedProcess:
@@ -26,13 +27,54 @@ def service_active() -> bool:
     return _systemctl("is-active", SERVICE_NAME).returncode == 0
 
 
-def set_service(wanted: bool) -> str | None:
-    """Start or stop the service, now and at login. Returns an error message."""
-    result = _systemctl("enable" if wanted else "disable", "--now", SERVICE_NAME)
+def login_enabled() -> bool:
+    return _systemctl("is-enabled", SERVICE_NAME).returncode == 0
+
+
+def _run(*args: str) -> str | None:
+    """Run a systemctl command. Returns an error message if it fails."""
+    result = _systemctl(*args)
     if result.returncode == 0:
         return None
     lines = result.stderr.strip().splitlines()
     return lines[-1] if lines else "systemctl failed"
+
+
+def set_service(wanted: bool) -> str | None:
+    """Start or stop the service now. Returns an error message."""
+    return _run("start" if wanted else "stop", SERVICE_NAME)
+
+
+def tray_autostart_path() -> Path:
+    base = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
+    return Path(base) / "autostart" / f"{APP_ID}.Tray.desktop"
+
+
+def _set_tray_autostart(wanted: bool) -> None:
+    """Hidden=true is how a desktop entry is told not to start at login."""
+    entry = tray_autostart_path()
+    if not entry.exists():  # installed without the top bar icon
+        return
+    lines = [line for line in entry.read_text().splitlines()
+             if not line.startswith("Hidden=")]
+    if not wanted:
+        lines.append("Hidden=true")
+    entry.write_text("\n".join(lines) + "\n")
+
+
+def set_login(wanted: bool) -> str | None:
+    """Whether the service and the top bar icon start at login.
+
+    Does not start or stop anything now. Returns an error message.
+    """
+    error = _run("enable" if wanted else "disable", SERVICE_NAME)
+    if error:
+        return error
+    try:
+        _set_tray_autostart(wanted)
+    except OSError as failure:
+        return f"Could not change the top bar icon: {failure.strerror}"
+    return None
 
 
 def tray_available() -> bool:

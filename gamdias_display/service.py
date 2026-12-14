@@ -14,7 +14,6 @@ from . import extras, protocol, sensors, weather
 from .device import RESEND_SECONDS, DeviceError, Display
 
 RESCAN_SECONDS = 10
-TICKER = "ticker"  # the running text, as a screen in the rotation
 
 
 def status_path() -> Path:
@@ -50,25 +49,6 @@ def _showable(name: str, value: float, config: configuration.Config) -> bool:
     return round(shown, 1) >= 0
 
 
-def _indicator(config: configuration.Config) -> dict[str, bool]:
-    """The light beside a number that is not a sensor reading. One is always on."""
-    if config.extras_fan_icon:
-        return {"fan": True}
-    return {"celsius": not config.fahrenheit}
-
-
-def _word(source: str, value: float, config: configuration.Config) -> str:
-    """A reading as running text. Whole numbers: the decimal point cannot move."""
-    if source == "weather" and config.fahrenheit:
-        value = value * 9 / 5 + 32
-    width = 1
-    if source == "date" or (source == "clock" and config.clock_24h):
-        width = 4
-    elif source == "clock":
-        width = 3
-    return f"{max(0, min(round(value), 9999)):0{width}d}"
-
-
 def _number(source: str, value: float,
             config: configuration.Config) -> protocol.Frame:
     """Clock, date and RAM."""
@@ -84,7 +64,8 @@ def _frame(source: str, value: float, config: configuration.Config,
     if source == "fan_speed":
         return protocol.fan_frame(value)
     if source in ("clock", "date", "ram"):
-        return replace(_number(source, value, config), **_indicator(config))
+        return replace(_number(source, value, config),
+                       celsius=not config.fahrenheit)
     return protocol.temperature_frame(
         value, fahrenheit=config.fahrenheit,
         cpu_icon=source == "cpu_temp", flashing=flashing)
@@ -99,27 +80,13 @@ def compose(config: configuration.Config, readings: dict[str, float],
     if alerting:
         return "cpu_temp", _frame("cpu_temp", cpu, config, True)
 
-    durations, words = {}, []
-    for name, screen in config.screens.items():
-        if not (screen.enabled and name in readings
-                and _showable(name, readings[name], config)):
-            continue
-        if config.running_text and name not in configuration.HARDWARE_SOURCES:
-            words.append(_word(name, readings[name], config))
-        else:
-            durations[name] = screen.seconds
-    windows = protocol.scroll_windows(words) if words else []
-    if windows:
-        durations[TICKER] = len(windows) * config.scroll_ms / 1000
-
+    durations = {
+        name: screen.seconds for name, screen in config.screens.items()
+        if screen.enabled and name in readings
+        and _showable(name, readings[name], config)}
     source = rotation.pick(durations, now)
     if source is None:
         return None
-    if source == TICKER:
-        # Counted in milliseconds so that rounding does not repeat a step.
-        step = int((now - rotation.since) * 1000 + 1) // config.scroll_ms
-        return source, protocol.Frame(digits=windows[min(step, len(windows) - 1)],
-                                      **_indicator(config))
     return source, _frame(source, readings[source], config, False)
 
 
@@ -203,8 +170,6 @@ class Service:
             self._readings = self._read_sensors(now) | self._read_extras()
         shown = compose(self.config, self._readings, self.rotation, now)
         self.period = min(RESEND_SECONDS, self.config.interval_ms / 1000)
-        if shown and shown[0] == TICKER:
-            self.period = self.config.scroll_ms / 1000
         error = None
         try:
             if not self.display.is_open:

@@ -33,7 +33,8 @@
 3. Open **Gamdias Display** from the app grid.
 
 The display starts showing your CPU temperature straight away, and will do so
-again each time you log in.
+again each time you log in. To change that, see
+[Background service](#background-service).
 
 ## The top bar icon
 
@@ -47,6 +48,7 @@ when you log in. Click it for:
 - **Flash when the CPU is hot**
 - **Show temperature here:** the number beside the icon
 - **Drive the display:** start or stop updating the display
+- **Start at login:** whether the display and this icon start when you log in
 - **Settings…:** open the settings window
 - **Quit:** remove the icon until you next log in or open the app
 
@@ -106,17 +108,9 @@ These are off until you switch them on. Open a row for its options.
 
 The display has no colon, slash, percent or GB symbol, and no letters.
 
-Below these rows are the options they share:
-
-- **Running text:** slides the switched-on screens from right to left, one after
-  another, such as `1432  1412  63`. One full pass takes their turn in the
-  rotation, so **Seconds on screen** does not apply to them. Numbers are rounded
-  to whole ones, because the decimal point cannot move with the text.
-- **Seconds per step:** how fast the text moves, from 0.2 to 0.8. Lower is
-  faster.
-- **Light FAN and RPM:** off by default, so clock, date, RAM and running text
-  light `°C` or `°F`, whichever unit you chose. It is only a light: a clock is
-  not a temperature. Switch this on to light `FAN` and `RPM` instead.
+Clock, date and RAM also light `°C` or `°F`, whichever unit you chose, because
+the display cannot turn every light off. It is only a light: a clock is not a
+temperature.
 
 #### Set up the outdoor temperature
 
@@ -156,9 +150,17 @@ it.
 
 ### Background service
 
-**Drive the display** starts or stops the service that updates the display.
-While on, it keeps running after you close the window and starts at login.
-While off, nothing is sent, the preview is blank and the display shows `---.-`.
+- **Start at login:** drive the display, and show the top bar icon, when you log
+  in. Switching it does not start or stop anything now.
+- **Drive the display:** start or stop the service that updates the display.
+  While on, it keeps running after you close the window. While off, nothing is
+  sent, the preview is blank and the display shows `---.-`.
+
+### Reset settings
+
+**Reset…**, at the bottom of the window, puts the screens, sensors, units, alert,
+top bar and weather location back to their defaults, after asking you to
+confirm. **Start at login** and **Drive the display** stay as they are.
 
 ## Set up fan speed
 
@@ -243,9 +245,6 @@ your edit.
   "clock_24h": true,
   "date_month_first": false,
   "ram_mode": "percent",
-  "extras_fan_icon": false,
-  "running_text": false,
-  "scroll_ms": 400,
   "weather_place": "",
   "weather_latitude": null,
   "weather_longitude": null,
@@ -268,7 +267,6 @@ your edit.
 | `alert_celsius` | 30 to 110 |
 | `ram_mode` | `percent`, `used_gb` or `free_gb` |
 | `weather_minutes` | 10 to 120 |
-| `scroll_ms` | 200 to 800 |
 | `seconds` | 1 to 3600 |
 | `sensor` | `null` for automatic, or an ID from `gamdias-display sensors` |
 

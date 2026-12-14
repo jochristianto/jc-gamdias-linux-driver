@@ -50,9 +50,6 @@ class Config:
     clock_24h: bool = True
     date_month_first: bool = False
     ram_mode: str = "percent"  # one of RAM_MODES
-    extras_fan_icon: bool = False  # FAN light instead of °C/°F on clock, date, RAM
-    running_text: bool = False  # slide the non-hardware screens across the display
-    scroll_ms: int = 400  # time per step of the running text
     weather_place: str = ""
     weather_latitude: float | None = None
     weather_longitude: float | None = None
@@ -96,10 +93,6 @@ def from_dict(data) -> Config:
     config.date_month_first = _flag(data.get("date_month_first"), config.date_month_first)
     if data.get("ram_mode") in RAM_MODES:
         config.ram_mode = data["ram_mode"]
-    config.extras_fan_icon = _flag(data.get("extras_fan_icon"), config.extras_fan_icon)
-    config.running_text = _flag(data.get("running_text"), config.running_text)
-    # The display blanks after about a second without a packet.
-    config.scroll_ms = _number(data.get("scroll_ms"), config.scroll_ms, 200, 800)
     place = data.get("weather_place")
     config.weather_place = place if isinstance(place, str) else ""
     config.weather_latitude = _coordinate(data.get("weather_latitude"), 90)
@@ -145,6 +138,13 @@ def update(change: Callable[[Config], None], file: Path | None = None) -> Config
     """
     config = load(file)
     change(config)
+    save(config, file)
+    return config
+
+
+def reset(file: Path | None = None) -> Config:
+    """Go back to the default settings."""
+    config = Config()
     save(config, file)
     return config
 
