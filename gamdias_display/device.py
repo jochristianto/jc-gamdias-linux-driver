@@ -10,6 +10,9 @@ PRODUCTS = {
     0xB53A: "BOREAS P2-62D",
     0xB554: "BOREAS M2-51D",  # untested
 }
+# The display does not hold a value: it falls back to "---.-" about a second
+# after the last packet (seen on the P2-62D), so keep resending well within that.
+RESEND_SECONDS = 0.5
 
 
 class DeviceError(Exception):

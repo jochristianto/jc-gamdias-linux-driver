@@ -72,7 +72,9 @@ below it says which screen is showing, or why nothing is being sent.
 | `FAN` | The number is a fan speed in RPM |
 | `°C` / `°F` | Temperature unit |
 
-A GPU temperature shows with the unit only, without `CPU` or `FAN`.
+A GPU temperature and the [More screens](#more-screens) show with the unit only,
+without `CPU` or `FAN`. The display cannot turn every indicator off: it lights
+either `°C`/`°F`, or `FAN` with `RPM`.
 
 ### Screens
 
@@ -102,9 +104,19 @@ These are off until you switch them on. Open a row for its options.
 | Date | 14 December as `1412` | Day then month, or month then day |
 | RAM | `63` or `12.5` | Percent used, GB used or GB free |
 
-The display has no colon, slash, percent or GB symbol. It has no icon-free mode
-that we know of either, so clock, date and RAM use fan mode: expect the fan icon
-to be lit.
+The display has no colon, slash, percent or GB symbol, and no letters.
+
+Below these rows are the options they share:
+
+- **Running text:** slides the switched-on screens from right to left, one after
+  another, such as `1432  1412  63`. One full pass takes their turn in the
+  rotation, so **Seconds on screen** does not apply to them. Numbers are rounded
+  to whole ones, because the decimal point cannot move with the text.
+- **Seconds per step:** how fast the text moves, from 0.2 to 0.8. Lower is
+  faster.
+- **Light FAN and RPM:** off by default, so clock, date, RAM and running text
+  light `°C` or `°F`, whichever unit you chose. It is only a light: a clock is
+  not a temperature. Switch this on to light `FAN` and `RPM` instead.
 
 #### Set up the outdoor temperature
 
@@ -125,7 +137,9 @@ up to two hours.
 ### Display
 
 - **Temperature unit:** Celsius or Fahrenheit.
-- **Refresh every:** how often the reading is updated, from 0.25 to 5 seconds.
+- **Update readings every:** how often the number changes, from 0.25 to 5
+  seconds. It does not affect how steady the display is: the current value is
+  resent twice a second.
 
 ### Temperature alert
 
@@ -144,7 +158,7 @@ it.
 
 **Drive the display** starts or stops the service that updates the display.
 While on, it keeps running after you close the window and starts at login.
-While off, nothing is sent and the preview is blank.
+While off, nothing is sent, the preview is blank and the display shows `---.-`.
 
 ## Set up fan speed
 
@@ -229,6 +243,9 @@ your edit.
   "clock_24h": true,
   "date_month_first": false,
   "ram_mode": "percent",
+  "extras_fan_icon": false,
+  "running_text": false,
+  "scroll_ms": 400,
   "weather_place": "",
   "weather_latitude": null,
   "weather_longitude": null,
@@ -251,6 +268,7 @@ your edit.
 | `alert_celsius` | 30 to 110 |
 | `ram_mode` | `percent`, `used_gb` or `free_gb` |
 | `weather_minutes` | 10 to 120 |
+| `scroll_ms` | 200 to 800 |
 | `seconds` | 1 to 3600 |
 | `sensor` | `null` for automatic, or an ID from `gamdias-display sensors` |
 
@@ -286,6 +304,7 @@ journalctl --user -u gamdias-display -n 30
 |--------------|------------|
 | No icon in the top bar | Check **Show icon in the top bar**, then run `gamdias-display tray` and read any error. Check the AppIndicator extension with `gnome-extensions list --enabled`. |
 | Outdoor temperature never appears | Read the line under its row. It needs a location and an internet connection, and is skipped below zero. |
+| The display shows `---.-` | It is receiving nothing: switch on **Drive the display**, and at least one screen that has something to show. |
 | *Display not found* | Run `lsusb \| grep 1b80`. If nothing appears, check the display's USB cable. If the ID is different from the two listed above, the device is not supported. |
 | *No permission to open /dev/hidraw…* | Run `./install.sh`, then `sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=hidraw`. If it persists, reboot. |
 | *Nothing is being sent to the display* | Switch on **Drive the display**. |

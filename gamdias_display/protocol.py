@@ -62,15 +62,31 @@ def fan_frame(rpm: float, *, flashing: bool = False) -> Frame:
 
 def number_frame(value: float, *, min_digits: int = 1,
                  decimal: bool = False) -> Frame:
-    """A plain number. The display has no icon-free mode that we know of, so it
-    uses fan mode, which at least does not claim to be a temperature.
+    """A plain number, with no light chosen yet.
+
+    The display cannot switch every light off: in temperature mode it lights
+    °C or °F, in fan mode FAN and RPM.
 
     min_digits keeps leading zeros, as in the clock's 00:05.
     """
     if decimal:
-        return Frame(digits=_digits(round(value * 10), max_blank=2),
-                     decimal=True, fan=True)
-    return Frame(digits=_digits(round(value), max_blank=4 - min_digits), fan=True)
+        return Frame(digits=_digits(round(value * 10), max_blank=2), decimal=True)
+    return Frame(digits=_digits(round(value), max_blank=4 - min_digits))
+
+
+def scroll_windows(words: list[str]) -> list[tuple[int, int, int, int]]:
+    """Each step of some numbers sliding right to left across the display.
+
+    It has no letters or dash, so words may hold digits only. The first step
+    shows one digit at the right edge and the last one digit at the left.
+    """
+    strip = [BLANK] * 3
+    for index, word in enumerate(words):
+        if index:
+            strip += [BLANK] * 2
+        strip += [int(character) for character in word]
+    strip += [BLANK] * 3
+    return [tuple(strip[i:i + 4]) for i in range(len(strip) - 3)]
 
 
 def _packet(command: int, payload: tuple[int, ...] = ()) -> bytes:

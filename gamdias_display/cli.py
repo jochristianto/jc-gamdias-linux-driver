@@ -2,7 +2,7 @@ import argparse
 import time
 
 from . import __version__, protocol, sensors, service
-from .device import DeviceError, Display
+from .device import RESEND_SECONDS, DeviceError, Display
 
 
 def list_sensors() -> int:
@@ -37,9 +37,9 @@ def test_display() -> int:
              protocol.temperature_frame(88.8, flashing=True)),
         ):
             print(f"  {title}")
-            for _ in range(3):
+            for _ in range(round(3 / RESEND_SECONDS)):
                 display.show(frame)
-                time.sleep(1)
+                time.sleep(RESEND_SECONDS)
     except DeviceError as error:
         print(error)
         return 1

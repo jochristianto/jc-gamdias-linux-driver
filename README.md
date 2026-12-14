@@ -13,6 +13,7 @@ It is not affiliated with or endorsed by GAMDIAS.
 
 - CPU temperature, fan speed and GPU temperature, rotating on a timer you set
 - Outdoor temperature, clock, date and RAM use, each with its own options
+- Optional running text that slides those extra screens across the display
 - Celsius or Fahrenheit
 - Flashing alert when the CPU passes a temperature you choose
 - Top bar icon showing the CPU temperature, with a menu for the common settings
@@ -60,7 +61,9 @@ settings window ──writes──▶ config.json ──read by──▶ backgro
 The top bar icon is a third process that edits the same `config.json`.
 
 The service reads temperatures and fan speeds from `/sys/class/hwmon`, builds a
-64-byte packet and writes it to the display's `/dev/hidraw` node. A udev rule
+64-byte packet and writes it to the display's `/dev/hidraw` node. It resends
+the packet twice a second, because the display falls back to `---.-` after about
+a second without one. A udev rule
 lets the logged-in user write to that node, so nothing runs as root.
 
 ## Privacy

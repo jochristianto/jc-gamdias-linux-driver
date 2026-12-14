@@ -136,7 +136,7 @@ class ExtrasTest(unittest.TestCase):
         self.assertEqual(protocol.number_frame(907, min_digits=3).digits, (B, 9, 0, 7))
         self.assertEqual(protocol.number_frame(5).digits, (B, B, B, 5))
         frame = protocol.number_frame(0.4, decimal=True)
-        self.assertEqual((frame.digits, frame.decimal, frame.fan), ((B, B, 0, 4), True, True))
+        self.assertEqual((frame.digits, frame.decimal, frame.fan), ((B, B, 0, 4), True, False))
 
     def test_ram(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -191,6 +191,38 @@ class WeatherTest(unittest.TestCase):
         self.assertIsNone(watcher.celsius(1.0, 2.0, 15))
 
 
+class ResendTest(unittest.TestCase):
+    def test_resends_between_readings(self):
+        with tempfile.TemporaryDirectory() as folder, \
+             mock.patch.dict("os.environ", {"XDG_CONFIG_HOME": folder}):
+            config.save(config.Config(interval_ms=2000))
+            running = service.Service()
+            running.display = mock.Mock(is_open=True)
+            running.display.name = "test"
+            with mock.patch.object(running, "_read_sensors",
+                                   return_value={"cpu_temp": 40.0}) as read:
+                for half_seconds in range(5):  # 0 to 2 s
+                    running.tick(half_seconds * device.RESEND_SECONDS)
+            self.assertEqual(running.display.show.call_count, 5)
+            self.assertEqual(read.call_count, 2)
+
+
+class ScrollTimingTest(unittest.TestCase):
+    def test_service_speeds_up_for_running_text(self):
+        with tempfile.TemporaryDirectory() as folder, \
+             mock.patch.dict("os.environ", {"XDG_CONFIG_HOME": folder}):
+            settings = config.Config(running_text=True, scroll_ms=250)
+            for name, screen in settings.screens.items():
+                screen.enabled = name == "clock"
+            config.save(settings)
+            running = service.Service()
+            running.display = mock.Mock(is_open=True)
+            running.display.name = "test"
+            with mock.patch.object(running, "_read_sensors", return_value={}):
+                self.assertEqual(running.tick(0)["source"], "ticker")
+            self.assertEqual(running.period, 0.25)
+
+
 class ComposeTest(unittest.TestCase):
     def shown(self, settings, readings, rotation, now):
         result = service.compose(settings, readings, rotation, now)
@@ -220,8 +252,40 @@ class ComposeTest(unittest.TestCase):
 
         settings.screens["weather"].enabled = False
         settings.screens["clock"].enabled = True
+        settings.fahrenheit = False
         _source, frame = service.compose(settings, {"clock": 5}, service.Rotation(), 0)
-        self.assertEqual((frame.digits, frame.fan), ((0, 0, 0, 5), True))
+        self.assertEqual((frame.digits, frame.fan, frame.celsius, frame.cpu_icon),
+                         ((0, 0, 0, 5), False, True, False))
+        settings.extras_fan_icon = True
+        _source, frame = service.compose(settings, {"clock": 5}, service.Rotation(), 0)
+        self.assertEqual((frame.fan, frame.celsius), (True, False))
+
+    def test_scroll_windows(self):
+        self.assertEqual(protocol.scroll_windows(["12", "3"]), [
+            (B, B, B, 1), (B, B, 1, 2), (B, 1, 2, B), (1, 2, B, B),
+            (2, B, B, 3), (B, B, 3, B), (B, 3, B, B), (3, B, B, B)])
+
+    def test_running_text(self):
+        settings = config.Config(running_text=True, scroll_ms=400)
+        for name, screen in settings.screens.items():
+            screen.enabled = name in ("cpu_temp", "clock", "ram")
+        settings.screens["cpu_temp"].seconds = 2
+        settings.ram_mode = "used_gb"
+        readings = {"cpu_temp": 40.0, "clock": 1432, "ram": 12.6}
+        rotation = service.Rotation()
+
+        def at(now):
+            source, frame = service.compose(settings, readings, rotation, now)
+            return source, frame.digits, frame.decimal
+
+        self.assertEqual(at(0), ("cpu_temp", (B, 4, 0, 0), True))
+        steps = [at(2 + index * 0.4) for index in range(11)]
+        self.assertEqual({source for source, _, _ in steps}, {"ticker"})
+        self.assertEqual(
+            [digits for _, digits, _ in steps],
+            protocol.scroll_windows(["1432", "13"])[:11])
+        self.assertFalse(any(decimal for _, _, decimal in steps))
+        self.assertEqual(at(2 + 14 * 0.4)[0], "cpu_temp")  # after one full pass
 
     def test_alert_takes_over_and_flashes(self):
         settings = config.Config(alert_enabled=True, alert_celsius=80)
