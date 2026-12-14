@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Gamdias Display
+Comment=Settings for the BOREAS digital display
+Exec=@BIN@ gui
+Icon=io.github.jochristianto.GamdiasDisplay
+Terminal=false
+Categories=System;Monitor;
+Keywords=cooler;temperature;fan;boreas;zeus;
+StartupNotify=true

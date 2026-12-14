@@ -1,0 +1,3 @@
+# GAMDIAS BOREAS digital displays: let the logged-in user write to them.
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1b80", ATTRS{idProduct}=="b53a", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1b80", ATTRS{idProduct}=="b554", TAG+="uaccess"
