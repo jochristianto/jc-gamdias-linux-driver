@@ -1,0 +1,10 @@
+[Unit]
+Description=Gamdias digital display
+
+[Service]
+ExecStart=%h/.local/bin/gamdias-display service
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

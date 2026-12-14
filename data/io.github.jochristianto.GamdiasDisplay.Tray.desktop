@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Gamdias Display top bar icon
+Exec=@BIN@ tray
+Icon=io.github.jochristianto.GamdiasDisplay
+Terminal=false
+NoDisplay=true
