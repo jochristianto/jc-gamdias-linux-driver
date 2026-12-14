@@ -2,6 +2,7 @@
 
 import json
 import os
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -34,6 +35,8 @@ class Config:
     interval_ms: int = 1000
     alert_enabled: bool = False
     alert_celsius: int = 85
+    tray_icon: bool = True
+    tray_label: bool = True  # CPU temperature next to the top bar icon
     screens: dict[str, Screen] = field(default_factory=_default_screens)
 
 
@@ -61,6 +64,8 @@ def from_dict(data) -> Config:
     config.interval_ms = _number(data.get("interval_ms"), config.interval_ms, 250, 5000)
     config.alert_enabled = _flag(data.get("alert_enabled"), config.alert_enabled)
     config.alert_celsius = _number(data.get("alert_celsius"), config.alert_celsius, 30, 110)
+    config.tray_icon = _flag(data.get("tray_icon"), config.tray_icon)
+    config.tray_label = _flag(data.get("tray_label"), config.tray_label)
     screens = data.get("screens")
     if isinstance(screens, dict):
         for source, screen in config.screens.items():
@@ -91,3 +96,23 @@ def write_json(file: Path, data: dict) -> None:
 
 def save(config: Config, file: Path | None = None) -> None:
     write_json(file or path(), asdict(config))
+
+
+def update(change: Callable[[Config], None], file: Path | None = None) -> Config:
+    """Apply one change to the settings on disk.
+
+    The window and the top bar menu both edit the file, so neither may write
+    back a copy it loaded earlier.
+    """
+    config = load(file)
+    change(config)
+    save(config, file)
+    return config
+
+
+def stamp(file: Path | None = None) -> int | None:
+    """Changes whenever the settings file does."""
+    try:
+        return (file or path()).stat().st_mtime_ns
+    except OSError:
+        return None

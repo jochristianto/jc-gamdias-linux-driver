@@ -56,9 +56,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument(
         "command", nargs="?", default="gui",
-        choices=("gui", "service", "test", "sensors"),
+        choices=("gui", "tray", "service", "test", "sensors"),
         help="gui: settings window (default). service: drive the display. "
-             "test: show sample values. sensors: list sensors.")
+             "tray: top bar icon. test: show sample values. "
+             "sensors: list sensors.")
     command = parser.parse_args(argv).command
     if command == "service":
         return service.Service().run()
@@ -66,5 +67,12 @@ def main(argv: list[str] | None = None) -> int:
         return test_display()
     if command == "sensors":
         return list_sensors()
+    if command == "tray":
+        try:
+            from . import tray  # GTK 3, which cannot share a process with the GUI
+        except (ImportError, ValueError):
+            print("The top bar icon needs gir1.2-ayatanaappindicator3-0.1")
+            return 1
+        return tray.run()
     from . import gui  # imports GTK, which the other commands do not need
     return gui.run()

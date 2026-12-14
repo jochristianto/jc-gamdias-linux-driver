@@ -31,6 +31,11 @@ class Sensor:
         return f"{self.chip} · {self.label}"
 
 
+def format_temperature(celsius: float, fahrenheit: bool, decimals: int = 1) -> str:
+    value = celsius * 9 / 5 + 32 if fahrenheit else celsius
+    return f"{value:.{decimals}f} °{'F' if fahrenheit else 'C'}"
+
+
 def _hwmon_reader(path: Path, scale: float) -> Callable[[], float | None]:
     def read() -> float | None:
         try:

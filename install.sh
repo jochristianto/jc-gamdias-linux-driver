@@ -13,6 +13,7 @@ units=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
 app=$data/gamdias-display
 bin=$HOME/.local/bin/gamdias-display
 id=io.github.jochristianto.GamdiasDisplay
+autostart=${XDG_CONFIG_HOME:-$HOME/.config}/autostart
 rule=/etc/udev/rules.d/70-gamdias-display.rules
 
 if ! /usr/bin/python3 -c 'import gi; gi.require_version("Gtk", "4.0"); gi.require_version("Adw", "1"); from gi.repository import Gtk, Adw' 2>/dev/null; then
@@ -34,6 +35,8 @@ chmod +x "$bin"
 sed "s|@BIN@|$bin|" "$src/data/$id.desktop" > "$data/applications/$id.desktop"
 cp "$src/data/$id.svg" "$data/icons/hicolor/scalable/apps/"
 cp "$src/data/gamdias-display.service" "$units/"
+mkdir -p "$data/icons/hicolor/symbolic/apps"
+cp "$src/data/$id-symbolic.svg" "$data/icons/hicolor/symbolic/apps/"
 
 if ! cmp -s "$src/data/70-gamdias-display.rules" "$rule"; then
     echo "Installing the udev rule (needs sudo)."
@@ -45,5 +48,17 @@ fi
 systemctl --user daemon-reload
 systemctl --user enable gamdias-display.service
 systemctl --user restart gamdias-display.service
+
+pkill -u "$(id -u)" -f '^[^ ]*python3[0-9.]* -P -m gamdias_display tray$' || true
+if /usr/bin/python3 -c 'import gi; gi.require_version("Gtk", "3.0"); gi.require_version("AyatanaAppIndicator3", "0.1")' 2>/dev/null; then
+    mkdir -p "$autostart"
+    sed "s|@BIN@|$bin|" "$src/data/$id.Tray.desktop" > "$autostart/$id.Tray.desktop"
+    if [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
+        # Run it under systemd so it outlives this terminal.
+        systemd-run --user --collect --quiet "$bin" tray
+    fi
+else
+    echo "No top bar icon: sudo apt install gir1.2-ayatanaappindicator3-0.1, then run this again."
+fi
 
 echo "Installed. Open 'Gamdias Display' from the app grid."

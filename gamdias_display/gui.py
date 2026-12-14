@@ -1,23 +1,13 @@
 """Settings window. It edits the config file; the service does the display work."""
 
-import subprocess
-
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
-from . import APP_ID, SERVICE_NAME, config as configuration, sensors, service  # noqa: E402
+from . import APP_ID, config as configuration, sensors, service, system  # noqa: E402
 from .preview import Preview  # noqa: E402
-
-
-def _systemctl(*args: str) -> subprocess.CompletedProcess:
-    try:
-        return subprocess.run(["systemctl", "--user", *args],
-                              capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        return subprocess.CompletedProcess(args, 1, "", str(error))
 
 
 def _reading_text(sensor: sensors.Sensor | None, fahrenheit: bool) -> str:
@@ -26,9 +16,7 @@ def _reading_text(sensor: sensors.Sensor | None, fahrenheit: bool) -> str:
         return "No sensor found — this screen is skipped"
     if sensor.kind == "fan":
         return f"Now {value:.0f} RPM"
-    if fahrenheit:
-        return f"Now {value * 9 / 5 + 32:.1f} °F"
-    return f"Now {value:.1f} °C"
+    return f"Now {sensors.format_temperature(value, fahrenheit)}"
 
 
 class Window(Adw.ApplicationWindow):
@@ -36,16 +24,23 @@ class Window(Adw.ApplicationWindow):
         super().__init__(application=app, title="Gamdias Display",
                          default_width=520, default_height=860)
         self.config = configuration.load()
+        self._stamp = configuration.stamp()
+        self._syncing = False  # true while widgets are being set from the file
+        self._ticks = 0
         self.sensors = sensors.scan()
         self.screen_rows: dict[str, Adw.ExpanderRow] = {}
+        self.screen_widgets: dict[str, tuple] = {}
 
         page = Adw.PreferencesPage()
         page.add(self._preview_group())
         page.add(self._screens_group())
         page.add(self._display_group())
         page.add(self._alert_group())
+        if system.tray_available():
+            page.add(self._tray_group())
         page.add(self._service_group())
 
+        self.has_tray = system.tray_available()
         self.toasts = Adw.ToastOverlay(child=page)
         view = Adw.ToolbarView(content=self.toasts)
         view.add_top_bar(Adw.HeaderBar())
@@ -86,12 +81,14 @@ class Window(Adw.ApplicationWindow):
             seconds.connect("notify::value", self._on_seconds, name)
             row.add_row(seconds)
 
-            row.add_row(self._sensor_row(name, screen.sensor))
+            sensor_row, ids = self._sensor_row(name, screen.sensor)
+            row.add_row(sensor_row)
+            self.screen_widgets[name] = (switch, seconds, sensor_row, ids)
             group.add(row)
             self.screen_rows[name] = row
         return group
 
-    def _sensor_row(self, name: str, chosen: str | None) -> Adw.ComboRow:
+    def _sensor_row(self, name: str, chosen: str | None) -> tuple[Adw.ComboRow, list]:
         choices = [s for s in self.sensors
                    if s.kind == sensors.KIND_FOR_SOURCE[name]]
         auto = sensors.resolve(name, self.sensors)
@@ -101,17 +98,17 @@ class Window(Adw.ApplicationWindow):
         row = Adw.ComboRow(title="Sensor", model=Gtk.StringList.new(titles))
         row.set_selected(ids.index(chosen) if chosen in ids else 0)
         row.connect("notify::selected", self._on_sensor, name, ids)
-        return row
+        return row, ids
 
     def _display_group(self) -> Adw.PreferencesGroup:
         group = Adw.PreferencesGroup(title="Display")
-        unit = Adw.ComboRow(title="Temperature unit",
+        unit = self.unit_row = Adw.ComboRow(title="Temperature unit",
                             model=Gtk.StringList.new(["Celsius", "Fahrenheit"]))
         unit.set_selected(int(self.config.fahrenheit))
         unit.connect("notify::selected", self._on_unit)
         group.add(unit)
 
-        interval = Adw.SpinRow.new_with_range(0.25, 5, 0.25)
+        interval = self.interval_row = Adw.SpinRow.new_with_range(0.25, 5, 0.25)
         interval.set_title("Refresh every (seconds)")
         interval.set_digits(2)
         interval.set_value(self.config.interval_ms / 1000)
@@ -121,18 +118,34 @@ class Window(Adw.ApplicationWindow):
 
     def _alert_group(self) -> Adw.PreferencesGroup:
         group = Adw.PreferencesGroup(title="Temperature alert")
-        enabled = Adw.SwitchRow(
+        enabled = self.alert_row = Adw.SwitchRow(
             title="Flash when the CPU is hot",
             subtitle="Holds the CPU temperature on screen until it cools",
             active=self.config.alert_enabled)
         enabled.connect("notify::active", self._on_alert_enabled)
         group.add(enabled)
 
-        threshold = Adw.SpinRow.new_with_range(30, 110, 1)
+        threshold = self.threshold_row = Adw.SpinRow.new_with_range(30, 110, 1)
         threshold.set_title("Alert at (°C)")
         threshold.set_value(self.config.alert_celsius)
         threshold.connect("notify::value", self._on_alert_celsius)
         group.add(threshold)
+        return group
+
+    def _tray_group(self) -> Adw.PreferencesGroup:
+        group = Adw.PreferencesGroup(title="Top bar")
+        self.tray_row = Adw.SwitchRow(
+            title="Show icon in the top bar",
+            subtitle="Its menu changes the common settings",
+            active=self.config.tray_icon)
+        self.tray_row.connect("notify::active", self._on_tray_icon)
+        group.add(self.tray_row)
+
+        self.label_row = Adw.SwitchRow(
+            title="Show CPU temperature next to the icon",
+            active=self.config.tray_label)
+        self.label_row.connect("notify::active", self._on_tray_label)
+        group.add(self.label_row)
         return group
 
     def _service_group(self) -> Adw.PreferencesGroup:
@@ -140,12 +153,12 @@ class Window(Adw.ApplicationWindow):
         self.service_row = Adw.SwitchRow(
             title="Drive the display",
             subtitle="Keeps running with this window closed and starts at login")
-        if _systemctl("cat", SERVICE_NAME).returncode != 0:
+        self.service_installed = system.service_installed()
+        if not self.service_installed:
             self.service_row.set_sensitive(False)
             self.service_row.set_subtitle("Not installed — run install.sh first")
         else:
-            self.service_row.set_active(
-                _systemctl("is-active", SERVICE_NAME).returncode == 0)
+            self.service_row.set_active(system.service_active())
         self._service_handler = self.service_row.connect(
             "notify::active", self._on_service)
         group.add(self.service_row)
@@ -153,53 +166,88 @@ class Window(Adw.ApplicationWindow):
 
     # Changes
 
-    def _save(self) -> None:
+    def _save(self, change) -> None:
+        if self._syncing:
+            return
         try:
-            configuration.save(self.config)
+            self.config = configuration.update(change)
         except OSError as error:
             self.toasts.add_toast(Adw.Toast(title=f"Could not save: {error.strerror}"))
 
     def _on_enabled(self, switch, _param, name) -> None:
-        self.config.screens[name].enabled = switch.get_active()
-        self._save()
+        self._save(lambda c: setattr(c.screens[name], "enabled", switch.get_active()))
 
     def _on_seconds(self, row, _param, name) -> None:
-        self.config.screens[name].seconds = int(row.get_value())
-        self._save()
+        self._save(lambda c: setattr(c.screens[name], "seconds", int(row.get_value())))
 
     def _on_sensor(self, row, _param, name, ids) -> None:
-        self.config.screens[name].sensor = ids[row.get_selected()]
-        self._save()
+        self._save(lambda c: setattr(c.screens[name], "sensor", ids[row.get_selected()]))
 
     def _on_unit(self, row, _param) -> None:
-        self.config.fahrenheit = row.get_selected() == 1
-        self._save()
+        self._save(lambda c: setattr(c, "fahrenheit", row.get_selected() == 1))
 
     def _on_interval(self, row, _param) -> None:
-        self.config.interval_ms = round(row.get_value() * 1000)
-        self._save()
+        self._save(lambda c: setattr(c, "interval_ms", round(row.get_value() * 1000)))
 
     def _on_alert_enabled(self, row, _param) -> None:
-        self.config.alert_enabled = row.get_active()
-        self._save()
+        self._save(lambda c: setattr(c, "alert_enabled", row.get_active()))
 
     def _on_alert_celsius(self, row, _param) -> None:
-        self.config.alert_celsius = int(row.get_value())
-        self._save()
+        self._save(lambda c: setattr(c, "alert_celsius", int(row.get_value())))
+
+    def _on_tray_icon(self, row, _param) -> None:
+        self._save(lambda c: setattr(c, "tray_icon", row.get_active()))
+        if row.get_active() and not self._syncing:
+            system.launch("tray")  # it quits by itself when switched off
+
+    def _on_tray_label(self, row, _param) -> None:
+        self._save(lambda c: setattr(c, "tray_label", row.get_active()))
 
     def _on_service(self, row, _param) -> None:
+        if self._syncing:
+            return
         wanted = row.get_active()
-        result = _systemctl("enable" if wanted else "disable", "--now", SERVICE_NAME)
-        if result.returncode != 0:
-            message = result.stderr.strip().splitlines()
-            self.toasts.add_toast(Adw.Toast(
-                title=message[-1] if message else "systemctl failed"))
+        error = system.set_service(wanted)
+        if error:
+            self.toasts.add_toast(Adw.Toast(title=error))
             with row.handler_block(self._service_handler):
                 row.set_active(not wanted)
+
+    def _sync(self) -> None:
+        """Pick up changes made outside this window, such as from the top bar."""
+        stamp = configuration.stamp()
+        # Asking systemd is slower than reading a file, so do it less often.
+        self._ticks += 1
+        check_service = self.service_installed and self._ticks % 4 == 0
+        if stamp == self._stamp and not check_service:
+            return
+        self._syncing = True
+        try:
+            if stamp != self._stamp:
+                self._stamp = stamp
+                self.config = configuration.load()
+                for name, (switch, seconds, sensor_row, ids) in self.screen_widgets.items():
+                    screen = self.config.screens[name]
+                    switch.set_active(screen.enabled)
+                    seconds.set_value(screen.seconds)
+                    sensor_row.set_selected(
+                        ids.index(screen.sensor) if screen.sensor in ids else 0)
+                self.unit_row.set_selected(int(self.config.fahrenheit))
+                self.interval_row.set_value(self.config.interval_ms / 1000)
+                self.alert_row.set_active(self.config.alert_enabled)
+                self.threshold_row.set_value(self.config.alert_celsius)
+                if self.has_tray:
+                    self.tray_row.set_active(self.config.tray_icon)
+                    self.label_row.set_active(self.config.tray_label)
+            if check_service:
+                self.service_row.set_active(system.service_active())
+        finally:
+            self._syncing = False
 
     # Live values
 
     def _refresh(self) -> bool:
+        self._sync()
         status = service.read_status()
         if status is None:
             self.preview.set_frame(None)
@@ -226,6 +274,9 @@ class App(Adw.Application):
         super().__init__(application_id=APP_ID)
 
     def do_activate(self) -> None:
+        # Opening the app brings the icon back if it was quit from its menu.
+        if configuration.load().tray_icon and system.tray_available():
+            system.launch("tray")
         (self.get_active_window() or Window(self)).present()
 
 

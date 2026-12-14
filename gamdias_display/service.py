@@ -75,10 +75,7 @@ class Service:
         self._last_message = None
 
     def _reload_config(self) -> None:
-        try:
-            stamp = configuration.path().stat().st_mtime_ns
-        except OSError:
-            stamp = None
+        stamp = configuration.stamp()
         if stamp != self._config_stamp:
             self._config_stamp = stamp
             self.config = configuration.load()

@@ -14,6 +14,7 @@ It is not affiliated with or endorsed by GAMDIAS.
 - CPU temperature, fan speed and GPU temperature, rotating on a timer you set
 - Celsius or Fahrenheit
 - Flashing alert when the CPU passes a temperature you choose
+- Top bar icon showing the CPU temperature, with a menu for the common settings
 - Background service that starts at login
 - Settings window with a live preview of the display
 - No extra runtime: Python and the GTK libraries that Ubuntu already includes
@@ -38,6 +39,7 @@ has not been tested.
 
 ```bash
 sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1   # usually present
+sudo apt install gir1.2-ayatanaappindicator3-0.1          # for the top bar icon
 ./install.sh
 ```
 
@@ -54,6 +56,8 @@ settings window ──writes──▶ config.json ──read by──▶ backgro
        └───────────────── status.json ◀──────────────────────┘
 ```
 
+The top bar icon is a third process that edits the same `config.json`.
+
 The service reads temperatures and fan speeds from `/sys/class/hwmon`, builds a
 64-byte packet and writes it to the display's `/dev/hidraw` node. A udev rule
 lets the logged-in user write to that node, so nothing runs as root.
@@ -68,8 +72,10 @@ lets the logged-in user write to that node, so nothing runs as root.
 | `gamdias_display/config.py` | Settings file |
 | `gamdias_display/service.py` | Background loop and screen rotation |
 | `gamdias_display/gui.py`, `preview.py` | Settings window |
+| `gamdias_display/tray.py` | Top bar icon and menu |
+| `gamdias_display/system.py` | systemd and process helpers |
 | `gamdias_display/cli.py` | Command line |
-| `data/` | udev rule, systemd unit, desktop entry, icon |
+| `data/` | udev rule, systemd unit, desktop entries, icons |
 | `tests/` | Unit tests |
 
 ## Development

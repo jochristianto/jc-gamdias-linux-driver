@@ -106,6 +106,21 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(loaded.screens["cpu_temp"].seconds, 10)
 
 
+    def test_update_keeps_other_changes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder, "config.json")
+            config.update(lambda c: setattr(c, "fahrenheit", True), file)
+            saved = config.update(lambda c: setattr(c, "tray_icon", False), file)
+            self.assertEqual((saved.fahrenheit, saved.tray_icon), (True, False))
+            self.assertEqual(config.load(file), saved)
+
+
+class FormatTest(unittest.TestCase):
+    def test_temperature(self):
+        self.assertEqual(sensors.format_temperature(42.5, False), "42.5 °C")
+        self.assertEqual(sensors.format_temperature(42.5, True, decimals=0), "108 °F")
+
+
 class ComposeTest(unittest.TestCase):
     def shown(self, settings, readings, rotation, now):
         result = service.compose(settings, readings, rotation, now)

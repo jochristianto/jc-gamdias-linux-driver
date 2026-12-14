@@ -1,6 +1,7 @@
 # User guide
 
 - [Install](#install)
+- [The top bar icon](#the-top-bar-icon)
 - [The settings window](#the-settings-window)
 - [Set up fan speed](#set-up-fan-speed)
 - [Commands](#commands)
@@ -33,6 +34,26 @@
 
 The display starts showing your CPU temperature straight away, and will do so
 again each time you log in.
+
+## The top bar icon
+
+A thermometer icon near the clock, with the CPU temperature beside it. It starts
+when you log in. Click it for:
+
+- the current CPU temperature and fan speed
+- which screens the display rotates through
+- Celsius or Fahrenheit (this also changes the top bar reading)
+- **Flash when the CPU is hot**
+- **Show temperature here:** the number beside the icon
+- **Drive the display:** start or stop updating the display
+- **Settings…:** open the settings window
+- **Quit:** remove the icon until you next log in or open the app
+
+Quitting the icon does not stop the display. To keep the icon hidden, switch off
+**Show icon in the top bar** in the settings window.
+
+It needs the `gir1.2-ayatanaappindicator3-0.1` package and GNOME's AppIndicator
+extension, which Ubuntu enables by default.
 
 ## The settings window
 
@@ -80,6 +101,11 @@ it, the display stops rotating and flashes the CPU temperature until it drops
 below the limit. This works even if the CPU temperature screen is off.
 
 The limit is always entered in °C, even when the display shows Fahrenheit.
+
+### Top bar
+
+Show or hide the [top bar icon](#the-top-bar-icon), and the temperature beside
+it.
 
 ### Background service
 
@@ -134,6 +160,7 @@ If `nct6683` finds nothing:
 | Command | What it does |
 |---------|--------------|
 | `gamdias-display` | Open the settings window |
+| `gamdias-display tray` | Start the top bar icon |
 | `gamdias-display sensors` | List every sensor and what Automatic picks |
 | `gamdias-display test` | Show sample values on the display |
 | `gamdias-display service` | Run the service in the foreground |
@@ -164,6 +191,8 @@ your edit.
   "interval_ms": 1000,
   "alert_enabled": false,
   "alert_celsius": 85,
+  "tray_icon": true,
+  "tray_label": true,
   "screens": {
     "cpu_temp":  { "enabled": true,  "seconds": 10, "sensor": null },
     "fan_speed": { "enabled": true,  "seconds": 5,  "sensor": null },
@@ -209,6 +238,7 @@ journalctl --user -u gamdias-display -n 30
 
 | What you see | What to do |
 |--------------|------------|
+| No icon in the top bar | Check **Show icon in the top bar**, then run `gamdias-display tray` and read any error. Check the AppIndicator extension with `gnome-extensions list --enabled`. |
 | *Display not found* | Run `lsusb \| grep 1b80`. If nothing appears, check the display's USB cable. If the ID is different from the two listed above, the device is not supported. |
 | *No permission to open /dev/hidraw…* | Run `./install.sh`, then `sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=hidraw`. If it persists, reboot. |
 | *Nothing is being sent to the display* | Switch on **Drive the display**. |
