@@ -24,6 +24,17 @@ It is not affiliated with or endorsed by GAMDIAS.
 Zeus Cast's RGB lighting and fan curve features are **not** included. This app
 only sends readings to the display.
 
+## Screenshots
+
+The window at the top of this page has the live preview and the sensor screens.
+Below it are the extra screens with running text (left), and the display, alert,
+top bar and service settings (right).
+
+<p align="center">
+  <img src="docs/screenshot-more-screens.png" alt="The More screens settings: outdoor temperature, clock, date, RAM and running text" width="49%">
+  <img src="docs/screenshot-settings.png" alt="Temperature unit, alert, top bar and background service settings" width="49%">
+</p>
+
 ## Supported devices
 
 | Device | USB ID | Status |
