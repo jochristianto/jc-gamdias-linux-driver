@@ -74,21 +74,6 @@ def number_frame(value: float, *, min_digits: int = 1,
     return Frame(digits=_digits(round(value), max_blank=4 - min_digits))
 
 
-def scroll_windows(words: list[str]) -> list[tuple[int, int, int, int]]:
-    """Each step of some numbers sliding right to left across the display.
-
-    It has no letters or dash, so words may hold digits only. The first step
-    shows one digit at the right edge and the last one digit at the left.
-    """
-    strip = [BLANK] * 3
-    for index, word in enumerate(words):
-        if index:
-            strip += [BLANK] * 2
-        strip += [int(character) for character in word]
-    strip += [BLANK] * 3
-    return [tuple(strip[i:i + 4]) for i in range(len(strip) - 3)]
-
-
 def _packet(command: int, payload: tuple[int, ...] = ()) -> bytes:
     data = bytearray(PACKET_SIZE)
     data[0:2] = _HEADER

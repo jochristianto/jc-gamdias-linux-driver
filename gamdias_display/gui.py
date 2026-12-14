@@ -78,14 +78,13 @@ class Window(Adw.ApplicationWindow):
         more = self._screens_group(
             "More screens", None,
             [n for n in configuration.SOURCES if n not in configuration.HARDWARE_SOURCES])
-        for row in self._more_rows():
-            more.add(row)
         page.add(more)
         page.add(self._display_group())
         page.add(self._alert_group())
         if system.tray_available():
             page.add(self._tray_group())
         page.add(self._service_group())
+        page.add(self._reset_group())
 
         self.has_tray = system.tray_available()
         self.toasts = Adw.ToastOverlay(child=page)
@@ -94,15 +93,11 @@ class Window(Adw.ApplicationWindow):
         self.set_content(view)
 
         self._refresh()
-        self._refresh_preview()
         self._timer = GLib.timeout_add(500, self._refresh)
-        # The running text moves faster than the rest of the window needs.
-        self._preview_timer = GLib.timeout_add(100, self._refresh_preview)
         self.connect("close-request", self._on_close)
 
     def _on_close(self, _window) -> bool:
         GLib.source_remove(self._timer)
-        GLib.source_remove(self._preview_timer)
         return False
 
     # Layout
@@ -115,27 +110,6 @@ class Window(Adw.ApplicationWindow):
         group.add(self.preview)
         group.add(self.status)
         return group
-
-    def _more_rows(self) -> list[Gtk.Widget]:
-        """How the screens below the sensor ones look."""
-        running = self.running_row = Adw.SwitchRow(
-            title="Running text",
-            subtitle="Slides these screens across the display as whole numbers",
-            active=self.config.running_text)
-        running.connect("notify::active", self._on_running)
-        step = self.step_row = Adw.SpinRow.new_with_range(0.2, 0.8, 0.05)
-        step.set_title("Seconds per step")
-        step.set_subtitle("Lower is faster")
-        step.set_digits(2)
-        step.set_value(self.config.scroll_ms / 1000)
-        step.connect("notify::value", self._on_step)
-        fan = self.fan_icon_row = Adw.SwitchRow(
-            title="Light FAN and RPM",
-            subtitle="Off lights °C or °F instead on clock, date, RAM and "
-                     "running text. The display cannot turn every light off.",
-            active=self.config.extras_fan_icon)
-        fan.connect("notify::active", self._on_fan_icon)
-        return [running, step, fan]
 
     def _screens_group(self, title, description, names) -> Adw.PreferencesGroup:
         group = Adw.PreferencesGroup(title=title)
@@ -266,18 +240,38 @@ class Window(Adw.ApplicationWindow):
 
     def _service_group(self) -> Adw.PreferencesGroup:
         group = Adw.PreferencesGroup(title="Background service")
+        self.login_row = Adw.SwitchRow(
+            title="Start at login",
+            subtitle="Drives the display, and shows the top bar icon, "
+                     "when you log in")
         self.service_row = Adw.SwitchRow(
             title="Drive the display",
-            subtitle="Keeps running with this window closed and starts at login")
+            subtitle="Keeps running with this window closed")
         self.service_installed = system.service_installed()
         if not self.service_installed:
-            self.service_row.set_sensitive(False)
-            self.service_row.set_subtitle("Not installed — run install.sh first")
+            for row in (self.login_row, self.service_row):
+                row.set_sensitive(False)
+                row.set_subtitle("Not installed — run install.sh first")
         else:
+            self.login_row.set_active(system.login_enabled())
             self.service_row.set_active(system.service_active())
+        self._login_handler = self.login_row.connect(
+            "notify::active", self._on_login)
         self._service_handler = self.service_row.connect(
             "notify::active", self._on_service)
+        group.add(self.login_row)
         group.add(self.service_row)
+        return group
+
+    def _reset_group(self) -> Adw.PreferencesGroup:
+        group = Adw.PreferencesGroup()
+        row = Adw.ActionRow(title="Reset settings",
+                            subtitle="Go back to the defaults")
+        button = Gtk.Button(label="Reset…", valign=Gtk.Align.CENTER)
+        button.add_css_class("destructive-action")
+        button.connect("clicked", self._on_reset)
+        row.add_suffix(button)
+        group.add(row)
         return group
 
     # Changes
@@ -308,15 +302,6 @@ class Window(Adw.ApplicationWindow):
     def _on_ram(self, row, _param) -> None:
         self._save(lambda c: setattr(
             c, "ram_mode", configuration.RAM_MODES[row.get_selected()]))
-
-    def _on_running(self, row, _param) -> None:
-        self._save(lambda c: setattr(c, "running_text", row.get_active()))
-
-    def _on_step(self, row, _param) -> None:
-        self._save(lambda c: setattr(c, "scroll_ms", round(row.get_value() * 1000)))
-
-    def _on_fan_icon(self, row, _param) -> None:
-        self._save(lambda c: setattr(c, "extras_fan_icon", row.get_active()))
 
     def _on_minutes(self, row, _param) -> None:
         self._save(lambda c: setattr(c, "weather_minutes", int(row.get_value())))
@@ -387,14 +372,50 @@ class Window(Adw.ApplicationWindow):
         self._save(lambda c: setattr(c, "tray_label", row.get_active()))
 
     def _on_service(self, row, _param) -> None:
+        self._switch_system(row, self._service_handler, system.set_service)
+
+    def _on_login(self, row, _param) -> None:
+        self._switch_system(row, self._login_handler, system.set_login)
+
+    def _switch_system(self, row, handler: int, change) -> None:
         if self._syncing:
             return
         wanted = row.get_active()
-        error = system.set_service(wanted)
+        error = change(wanted)
         if error:
             self.toasts.add_toast(Adw.Toast(title=error))
-            with row.handler_block(self._service_handler):
+            with row.handler_block(handler):
                 row.set_active(not wanted)
+
+    def _on_reset(self, _button) -> None:
+        dialog = Adw.AlertDialog(
+            heading="Reset all settings?",
+            body="Screens, sensors, units, the alert, the top bar and your "
+                 "weather location go back to the defaults. Start at login "
+                 "and Drive the display stay as they are.")
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("reset", "Reset")
+        dialog.set_response_appearance("reset", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.set_close_response("cancel")
+        dialog.connect("response", self._on_reset_response)
+        dialog.present(self)
+
+    def _on_reset_response(self, _dialog, response: str) -> None:
+        if response != "reset":
+            return
+        try:
+            self.config = configuration.reset()
+        except OSError as error:
+            self.toasts.add_toast(Adw.Toast(title=f"Could not save: {error.strerror}"))
+            return
+        # The location search is not part of the usual sync.
+        self._searches += 1
+        self.location_row.set_text("")
+        self.matches_row.set_visible(False)
+        self._refresh()
+        if self.has_tray:
+            system.launch("tray")  # in case it had been switched off
+        self.toasts.add_toast(Adw.Toast(title="Settings reset"))
 
     def _sync(self) -> None:
         """Pick up changes made outside this window, such as from the top bar."""
@@ -420,9 +441,6 @@ class Window(Adw.ApplicationWindow):
                 self.date_row.set_selected(int(self.config.date_month_first))
                 self.ram_row.set_selected(configuration.RAM_MODES.index(self.config.ram_mode))
                 self.minutes_row.set_value(self.config.weather_minutes)
-                self.running_row.set_active(self.config.running_text)
-                self.step_row.set_value(self.config.scroll_ms / 1000)
-                self.fan_icon_row.set_active(self.config.extras_fan_icon)
                 self.unit_row.set_selected(int(self.config.fahrenheit))
                 self.interval_row.set_value(self.config.interval_ms / 1000)
                 self.alert_row.set_active(self.config.alert_enabled)
@@ -431,37 +449,29 @@ class Window(Adw.ApplicationWindow):
                     self.tray_row.set_active(self.config.tray_icon)
                     self.label_row.set_active(self.config.tray_label)
             if check_service:
+                self.login_row.set_active(system.login_enabled())
                 self.service_row.set_active(system.service_active())
         finally:
             self._syncing = False
 
     # Live values
 
-    def _refresh_preview(self) -> bool:
-        status = service.read_status()
-        ok = status is not None and not status["error"]
-        self.preview.set_frame(status["frame"] if ok else None)
-        return True
-
     def _refresh(self) -> bool:
         self._sync()
         status = service.read_status()
+        ok = status is not None and not status["error"]
+        self.preview.set_frame(status["frame"] if ok else None)
         if status is None:
             self.status.set_label("Nothing is being sent to the display")
         elif status["error"]:
             self.status.set_label(status["error"])
         else:
-            showing = ("running text" if status["source"] == service.TICKER
-                       else configuration.SOURCE_TITLES.get(status["source"]))
+            showing = configuration.SOURCE_TITLES.get(status["source"])
             self.status.set_label(
                 f"{status['device']} · "
                 + (f"showing {showing}" if showing else "no screen is on"))
 
-        self.step_row.set_sensitive(self.config.running_text)
         for name, row in self.screen_rows.items():
-            if name not in configuration.HARDWARE_SOURCES:
-                seconds = self.screen_widgets[name][1]
-                seconds.set_sensitive(not self.config.running_text)
             if name in configuration.HARDWARE_SOURCES:
                 sensor = sensors.resolve(name, self.sensors,
                                          self.config.screens[name].sensor)

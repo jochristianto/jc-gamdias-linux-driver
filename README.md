@@ -13,11 +13,11 @@ It is not affiliated with or endorsed by GAMDIAS.
 
 - CPU temperature, fan speed and GPU temperature, rotating on a timer you set
 - Outdoor temperature, clock, date and RAM use, each with its own options
-- Optional running text that slides those extra screens across the display
 - Celsius or Fahrenheit
 - Flashing alert when the CPU passes a temperature you choose
 - Top bar icon showing the CPU temperature, with a menu for the common settings
-- Background service that starts at login
+- Background service, with a switch for starting it at login
+- Reset to the default settings
 - Settings window with a live preview of the display
 - No extra runtime: Python and the GTK libraries that Ubuntu already includes
 
@@ -27,12 +27,12 @@ only sends readings to the display.
 ## Screenshots
 
 The window at the top of this page has the live preview and the sensor screens.
-Below it are the extra screens with running text (left), and the display, alert,
-top bar and service settings (right).
+Below it are the extra screens (left), and the display, alert,
+top bar, service and reset settings (right).
 
 <p align="center">
-  <img src="docs/screenshot-more-screens.png" alt="The More screens settings: outdoor temperature, clock, date, RAM and running text" width="49%">
-  <img src="docs/screenshot-settings.png" alt="Temperature unit, alert, top bar and background service settings" width="49%">
+  <img src="docs/screenshot-more-screens.png" alt="The More screens settings: outdoor temperature, clock, date and RAM" width="49%">
+  <img src="docs/screenshot-settings.png" alt="Temperature unit, alert, top bar, background service and reset settings" width="49%">
 </p>
 
 ## Supported devices
@@ -46,7 +46,7 @@ Check yours with `lsusb | grep 1b80`.
 
 ## Quick start
 
-Requirements: Python 3.11 or later, GTK 4.14 or later and libadwaita 1.4 or
+Requirements: Python 3.11 or later, GTK 4.14 or later and libadwaita 1.5 or
 later. Ubuntu 26.04 has all three. Ubuntu 24.04 ships new enough versions but
 has not been tested.
 
@@ -57,6 +57,8 @@ sudo apt install gir1.2-ayatanaappindicator3-0.1          # for the top bar icon
 ```
 
 Then open **Gamdias Display** from the app grid.
+The display starts straight away and again each time you log in. To stop it
+starting at login, switch off **Start at login** in the app.
 
 **Read the [user guide](docs/USER_GUIDE.md)** for each setting, fan speed setup
 and troubleshooting.

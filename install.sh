@@ -21,6 +21,13 @@ if ! /usr/bin/python3 -c 'import gi; gi.require_version("Gtk", "4.0"); gi.requir
     exit 1
 fi
 
+# Keep "Start at login" off if it was switched off before this update.
+login=yes
+if [ -f "$units/gamdias-display.service" ] \
+    && ! systemctl --user is-enabled --quiet gamdias-display.service; then
+    login=no
+fi
+
 rm -rf "$app"
 mkdir -p "$app/gamdias_display" "$(dirname "$bin")" "$units" \
     "$data/applications" "$data/icons/hicolor/scalable/apps"
@@ -46,13 +53,18 @@ if ! cmp -s "$src/data/70-gamdias-display.rules" "$rule"; then
 fi
 
 systemctl --user daemon-reload
-systemctl --user enable gamdias-display.service
+if [ "$login" = yes ]; then
+    systemctl --user enable gamdias-display.service
+fi
 systemctl --user restart gamdias-display.service
 
 pkill -u "$(id -u)" -f '^[^ ]*python3[0-9.]* -P -m gamdias_display tray$' || true
 if /usr/bin/python3 -c 'import gi; gi.require_version("Gtk", "3.0"); gi.require_version("AyatanaAppIndicator3", "0.1")' 2>/dev/null; then
     mkdir -p "$autostart"
     sed "s|@BIN@|$bin|" "$src/data/$id.Tray.desktop" > "$autostart/$id.Tray.desktop"
+    if [ "$login" = no ]; then
+        echo "Hidden=true" >> "$autostart/$id.Tray.desktop"
+    fi
     if [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
         # Run it under systemd so it outlives this terminal.
         systemd-run --user --collect --quiet "$bin" tray

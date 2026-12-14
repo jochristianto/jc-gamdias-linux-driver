@@ -40,6 +40,7 @@ class Tray(Gtk.Application):
         self._sensors = sensors.scan()
         self.service_installed = system.service_installed()
         self.service_item.set_sensitive(self.service_installed)
+        self.login_item.set_sensitive(self.service_installed)
         self._refresh()
         GLib.timeout_add_seconds(REFRESH_SECONDS, self._refresh)
 
@@ -77,6 +78,7 @@ class Tray(Gtk.Application):
         self.alert_item = check("Flash when the CPU is hot", self._on_alert)
         self.label_item = check("Show temperature here", self._on_label)
         self.service_item = check("Drive the display", self._on_service)
+        self.login_item = check("Start at login", self._on_login)
         separator()
         add(Gtk.MenuItem(label="Settings…")).connect(
             "activate", lambda _item: system.launch("gui"))
@@ -109,9 +111,15 @@ class Tray(Gtk.Application):
         self._save(lambda c: setattr(c, "tray_label", item.get_active()))
 
     def _on_service(self, item) -> None:
+        self._switch_system(item, system.set_service)
+
+    def _on_login(self, item) -> None:
+        self._switch_system(item, system.set_login)
+
+    def _switch_system(self, item, change) -> None:
         if self._syncing:
             return
-        error = system.set_service(item.get_active())
+        error = change(item.get_active())
         if error:
             print(error)
         self._ticks = 0
@@ -122,6 +130,7 @@ class Tray(Gtk.Application):
     def _sync_service(self) -> None:
         self._syncing = True
         self.service_item.set_active(system.service_active())
+        self.login_item.set_active(system.login_enabled())
         self._syncing = False
 
     def _show(self, config: configuration.Config) -> None:
